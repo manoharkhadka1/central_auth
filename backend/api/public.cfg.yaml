@@ -1,0 +1,8 @@
+package: publicapi
+output: internal/api/publicapi/publicapi.gen.go
+generate:
+  models: true
+  chi-server: true
+  strict-server: true
+output-options:
+  skip-prune: false

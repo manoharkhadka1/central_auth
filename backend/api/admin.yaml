@@ -1,0 +1,70 @@
+openapi: 3.0.3
+info:
+  title: Central Auth — Admin API
+  version: 0.1.0
+  description: |
+    JSON API served only on the admin host, to the admin console.
+
+    From Phase 6 every operation requires an admin session (obtained by the
+    console through the public OIDC flow with phishing-resistant MFA) plus the
+    console permission named on each operation. Phase 0 exposes only
+    non-sensitive metadata.
+servers:
+  - url: /api/admin/v1
+tags:
+  - name: meta
+paths:
+  /meta:
+    get:
+      operationId: getAdminMeta
+      tags: [meta]
+      summary: Console bootstrap metadata
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminMeta"
+        default:
+          $ref: "#/components/responses/Problem"
+components:
+  responses:
+    Problem:
+      description: Error
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    AdminMeta:
+      type: object
+      additionalProperties: false
+      required: [product_name, version, environment, public_url]
+      properties:
+        product_name:
+          type: string
+        version:
+          type: string
+        environment:
+          type: string
+          enum: [development, production, test]
+        public_url:
+          type: string
+          description: Origin of the public portal / OIDC issuer.
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+        detail:
+          type: string
+        request_id:
+          type: string

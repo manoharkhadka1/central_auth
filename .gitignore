@@ -1,0 +1,37 @@
+# --- secrets: never commit ---
+deploy/secrets/*
+!deploy/secrets/.gitkeep
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- backend ---
+backend/bin/
+backend/tmp/
+backend/coverage.out
+# SPA bundles are produced by the Docker build (or `make web-embed`) and are
+# never committed. Only the placeholder that keeps go:embed compiling is tracked.
+backend/internal/web/portal/dist/*
+backend/internal/web/console/dist/*
+!backend/internal/web/portal/dist/.gitkeep
+!backend/internal/web/console/dist/.gitkeep
+
+# --- frontend ---
+node_modules/
+frontend/**/dist/
+frontend/**/*.tsbuildinfo
+frontend/**/coverage/
+frontend/**/test-results/
+frontend/**/playwright-report/
+
+# --- editors / OS ---
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+
+# --- local backups ---
+deploy/backups/

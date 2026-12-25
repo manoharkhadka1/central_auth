@@ -1,0 +1,136 @@
+# Central Auth — base Compose file (production-shaped).
+#
+#   make up        this file alone: the real image, migrations as a one-shot job
+#   make dev       + compose.dev.yml: hot reload, Vite, Mailpit
+#   production     + compose.prod.yml: pinned image, limits, backups
+#
+# Requires the external `caddy` network (caddy-docker-proxy) and secrets
+# created by `make secrets`.
+
+name: centralauth
+
+x-app: &app
+  image: ${AUTH_IMAGE:-centralauth:local}
+  build:
+    context: ..
+    dockerfile: deploy/docker/Dockerfile
+    target: runtime
+    args:
+      VERSION: ${AUTH_VERSION:-dev}
+      COMMIT: ${AUTH_COMMIT:-unknown}
+      BUILD_TIME: ${AUTH_BUILD_TIME:-unknown}
+  environment: &app-env
+    AUTH_ENV: ${AUTH_ENV:-production}
+    AUTH_PUBLIC_URL: https://${PUBLIC_HOST:-id.localhost}
+    AUTH_ADMIN_URL: https://${ADMIN_HOST:-idadmin.localhost}
+    AUTH_DB_HOST: postgres
+    AUTH_DB_NAME: centralauth
+    AUTH_DB_USER: centralauth
+    AUTH_DB_PASSWORD_FILE: /run/secrets/postgres_password
+    AUTH_KEK_FILE: /run/secrets/kek
+    AUTH_PASSWORD_PEPPER_FILE: /run/secrets/password_pepper
+    # Only the reverse proxy may vouch for a client IP. Narrow this to the
+    # Caddy network's subnet (docker network inspect caddy).
+    AUTH_TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.22.0.0/16}
+    # Probes and metrics: loopback only, so no other container can reach them.
+    AUTH_INTERNAL_ADDR: 127.0.0.1:9090
+    AUTH_LOG_LEVEL: ${LOG_LEVEL:-info}
+    AUTH_LOG_FORMAT: json
+    AUTH_MIGRATE_ON_START: "false"
+    # Email (see .env.example). Production must use smtp (with TLS) or http.
+    AUTH_MAIL_DRIVER: ${MAIL_DRIVER:-smtp}
+    AUTH_MAIL_FROM: ${MAIL_FROM:-noreply@id.localhost}
+    AUTH_MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Central Auth}
+    AUTH_SMTP_HOST: ${SMTP_HOST:-}
+    AUTH_SMTP_PORT: ${SMTP_PORT:-587}
+    AUTH_SMTP_USERNAME: ${SMTP_USERNAME:-}
+    AUTH_SMTP_TLS: ${SMTP_TLS:-starttls}
+    AUTH_MAIL_HTTP_URL: ${MAIL_HTTP_URL:-}
+  secrets: [postgres_password, kek, password_pepper]
+  # Hardening: immutable root filesystem, no Linux capabilities, no privilege
+  # escalation. The binary needs none of them.
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+  restart: unless-stopped
+  # Must exceed AUTH_SHUTDOWN_TIMEOUT (20s) so in-flight requests drain.
+  stop_grace_period: 30s
+  logging: &logging
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: centralauth
+      POSTGRES_USER: centralauth
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --data-checksums"
+    secrets: [postgres_password]
+    # PostgreSQL 18 images keep data under /var/lib/postgresql/<major>/docker,
+    # so the volume mounts the parent (this makes major upgrades side-by-side).
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U centralauth -d centralauth"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    shm_size: 256mb
+    restart: unless-stopped
+    logging: *logging
+    networks: [backend]
+
+  # One-shot: applies migrations, then exits. authd and worker start only after
+  # it succeeds, so replicas never race a schema change.
+  migrate:
+    <<: *app
+    entrypoint: ["/usr/local/bin/authctl"]
+    command: ["migrate", "up"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+
+  authd:
+    <<: *app
+    command: ["serve"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    networks: [backend, caddy]
+    labels:
+      caddy_0: ${PUBLIC_HOST:-id.localhost}
+      caddy_0.reverse_proxy: "{{upstreams 8080}}"
+      caddy_1: ${ADMIN_HOST:-idadmin.localhost}
+      caddy_1.reverse_proxy: "{{upstreams 8081}}"
+
+  worker:
+    <<: *app
+    command: ["worker"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    networks: [backend, egress]
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  kek:
+    file: ./secrets/kek
+  password_pepper:
+    file: ./secrets/password_pepper
+
+volumes:
+  pgdata:
+
+networks:
+  # No route to the outside world: Postgres is reachable only from here.
+  backend:
+    internal: true
+  # Outbound access for the worker (email, webhooks, back-channel logout).
+  egress:
+  caddy:
+    external: true

@@ -1,0 +1,17 @@
+{
+  "name": "@ca/i18n",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ca/ui": "*",
+    "i18next": "^27.2.16",
+    "react-i18next": "^18.0.4"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  }
+}

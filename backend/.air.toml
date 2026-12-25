@@ -1,0 +1,20 @@
+# Hot reload for `make dev` (runs inside the dev container).
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "mkdir -p \"${GOTMPDIR:-/tmp}\" && go build -o ./tmp/authd ./cmd/authd"
+  entrypoint = ["./tmp/authd", "serve"]
+  include_ext = ["go", "sql", "yaml"]
+  exclude_dir = ["tmp", "bin", "internal/web/portal/dist", "internal/web/console/dist"]
+  exclude_regex = ["_test\\.go$"]
+  delay = 300
+  kill_delay = "2s"
+  send_interrupt = true
+  stop_on_error = true
+
+[log]
+  time = false
+
+[misc]
+  clean_on_exit = true

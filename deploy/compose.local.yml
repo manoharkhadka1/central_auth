@@ -1,0 +1,81 @@
+# Production image, local settings:  make up
+#
+# Runs the real distroless image (embedded SPAs, enforced CSP — what `make
+# smoke` verifies) but with development safety checks, so it boots without a
+# real mail provider: email goes to a local Mailpit.
+
+x-local-env: &local-env
+  AUTH_ENV: development
+  AUTH_MAIL_DRIVER: smtp
+  AUTH_SMTP_HOST: mailpit
+  AUTH_SMTP_PORT: "1025"
+  AUTH_SMTP_TLS: none
+  # Room for repeated e2e runs (each registers several accounts from one IP).
+  # The real limits are exercised by the Go integration tests at 1; production
+  # config refuses any multiplier.
+  AUTH_RATE_LIMIT_MULTIPLIER: "10"
+  # Social sign-in against the mock providers (see compose.dev.yml).
+  AUTH_GOOGLE_CLIENT_ID: dev-google
+  AUTH_GOOGLE_CLIENT_SECRET: dev-google-secret
+  AUTH_GOOGLE_ISSUER: http://mockidp:9000/google
+  AUTH_MICROSOFT_CLIENT_ID: dev-microsoft
+  AUTH_MICROSOFT_CLIENT_SECRET: dev-microsoft-secret
+  AUTH_MICROSOFT_ISSUER: http://mockidp:9000/microsoft/common/v2.0
+  AUTH_LINE_CHANNEL_ID: "1650000000"
+  AUTH_LINE_CHANNEL_SECRET: devlinechannelsecret000000000000
+  AUTH_LINE_ISSUER: http://mockidp:9000/line
+
+services:
+  migrate:
+    environment: *local-env
+  authd:
+    environment: *local-env
+    networks: [backend, caddy, local]
+  worker:
+    environment: *local-env
+    networks: [backend, egress, local]
+
+  # Test-only fake providers, built from the dev image (never part of the
+  # production image).
+  mockidp:
+    image: centralauth:dev
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile
+      target: dev
+    user: "${DEV_UID:-1000}:${DEV_GID:-1000}"
+    read_only: false
+    command: ["sh", "-c", "mkdir -p \"$$GOTMPDIR\" && exec go run ./cmd/mockidp"]
+    volumes:
+      - ../backend:/src/backend
+      - gocache:/go-cache
+    environment:
+      MOCKIDP_BASE: http://mockidp:9000
+      MOCKIDP_BROWSER_BASE: https://idp.${PUBLIC_HOST:-id.localhost}
+      MOCKIDP_GOOGLE_CLIENT_ID: dev-google
+      MOCKIDP_GOOGLE_CLIENT_SECRET: dev-google-secret
+      MOCKIDP_MICROSOFT_CLIENT_ID: dev-microsoft
+      MOCKIDP_MICROSOFT_CLIENT_SECRET: dev-microsoft-secret
+      MOCKIDP_LINE_CLIENT_ID: "1650000000"
+      MOCKIDP_LINE_CLIENT_SECRET: devlinechannelsecret000000000000
+    restart: unless-stopped
+    networks: [local, caddy]
+    labels:
+      caddy: idp.${PUBLIC_HOST:-id.localhost}
+      caddy.reverse_proxy: "{{upstreams 9000}}"
+      caddy.tls: internal
+
+  mailpit:
+    image: axllent/mailpit:v1.35
+    restart: unless-stopped
+    networks: [local, caddy]
+    labels:
+      caddy: mail.${PUBLIC_HOST:-id.localhost}
+      caddy.reverse_proxy: "{{upstreams 8025}}"
+      caddy.tls: internal
+
+volumes:
+  gocache:
+
+networks:
+  local:

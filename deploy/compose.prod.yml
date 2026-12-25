@@ -1,0 +1,62 @@
+# Production overrides:
+#
+#   docker compose -f deploy/compose.yml -f deploy/compose.prod.yml up -d
+#
+# Uses a pre-built, pinned image (never builds on the server), adds resource
+# limits and a nightly database backup.
+
+services:
+  migrate:
+    image: ${AUTH_IMAGE:?set AUTH_IMAGE to a pinned tag, e.g. registry.example.com/centralauth:v0.1.0}
+    build: !reset null
+    environment:
+      AUTH_ENV: production
+
+  authd:
+    image: ${AUTH_IMAGE:?set AUTH_IMAGE}
+    build: !reset null
+    environment:
+      AUTH_ENV: production
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 1g }
+    # Optional: restrict the admin console to an allowlist at the edge. The app
+    # enforces admin sessions + phishing-resistant MFA regardless; this shrinks
+    # who can even see the login. Example (caddy-docker-proxy syntax):
+    #   caddy_1.@denied.not_remote_ip: "10.8.0.0/24 203.0.113.10"
+    #   caddy_1.respond: "@denied 404"
+
+  worker:
+    image: ${AUTH_IMAGE:?set AUTH_IMAGE}
+    build: !reset null
+    environment:
+      AUTH_ENV: production
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 512m }
+
+  postgres:
+    deploy:
+      resources:
+        limits: { memory: 2g }
+
+  # Nightly logical backup (pg_dump custom format, compressed) with rotation.
+  # Ship ./backups off-host and encrypt it at rest; test a restore regularly
+  # (see docs/runbooks/backup-restore.md).
+  backup:
+    image: postgres:18-alpine
+    entrypoint: ["/bin/sh", "/scripts/backup.sh"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: centralauth
+      PGUSER: centralauth
+      PGPASSWORD_FILE: /run/secrets/postgres_password
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    secrets: [postgres_password]
+    volumes:
+      - ./scripts/backup.sh:/scripts/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+    networks: [backend]

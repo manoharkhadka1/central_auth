@@ -1,0 +1,6 @@
+@import "tailwindcss";
+@import "@ca/ui/theme.css";
+
+/* Tailwind v4 scans this app automatically; the shared packages are outside
+   its root, so point it at them explicitly. */
+@source "../../../packages/ui/src";

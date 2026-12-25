@@ -1,0 +1,1007 @@
+openapi: 3.0.3
+info:
+  title: Central Auth — Public API
+  version: 0.4.0
+  description: |
+    JSON API served on the public host (the login portal's own origin).
+
+    * Browser calls are same-origin and cookie-authenticated; cross-origin
+      state-changing requests are rejected (Sec-Fetch-Site / Origin).
+    * Every response is `Cache-Control: no-store`.
+    * Errors use RFC 9457 `application/problem+json` with a stable `code`;
+      429 responses carry `Retry-After` and `retry_after`.
+    * Enumeration resistance: registration, resend and reset-request always
+      answer 202 whether or not the address has an account.
+
+    OAuth 2.1 / OpenID Connect endpoints (`/oauth2/*`, `/.well-known/*`) are
+    specified by their RFCs and are not part of this document.
+servers:
+  - url: /api
+tags:
+  - name: meta
+  - name: auth
+  - name: oidc
+  - name: account
+paths:
+  /meta:
+    get:
+      operationId: getMeta
+      tags: [meta]
+      summary: Public product metadata for rendering the portal
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Meta" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/session:
+    get:
+      operationId: getSession
+      tags: [auth]
+      summary: The signed-in user and current session
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionInfo" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: End the current session
+      responses:
+        "204": { description: Signed out (also when there was no session) }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/flow:
+    get:
+      operationId: getLoginFlow
+      tags: [auth]
+      summary: The sign-in flow bound to this browser (to resume after reload)
+      responses:
+        "200":
+          description: Open flow
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginFlow" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/login/identify:
+    post:
+      operationId: loginIdentify
+      tags: [auth]
+      summary: Start a sign-in with an email address
+      description: Always starts a fresh flow. The response does not reveal whether the account exists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IdentifyRequest" }
+      responses:
+        "200":
+          description: Flow advanced to the next step
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginFlow" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/login/password:
+    post:
+      operationId: loginPassword
+      tags: [auth]
+      summary: Submit the password for the current flow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/LoginResult" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/login/passkey/options:
+    post:
+      operationId: loginPasskeyOptions
+      tags: [auth]
+      summary: Start a passkey sign-in (no email needed; also used for autofill)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasskeyLoginStart" }
+      responses:
+        "200": { $ref: "#/components/responses/WebAuthnOptions" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/login/passkey:
+    post:
+      operationId: loginPasskey
+      tags: [auth]
+      summary: Finish a passkey sign-in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CredentialRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/LoginResult" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/login/code/send:
+    post:
+      operationId: loginSendCode
+      tags: [auth]
+      summary: Email a one-time sign-in code
+      description: |
+        At the password step this switches the flow to signing in with an
+        emailed code instead. At the mfa step it sends the code for the
+        `email` method. The response never reveals whether a code was sent
+        (the address may not have an account).
+      responses:
+        "200":
+          description: Flow
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginFlow" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/login/code:
+    post:
+      operationId: loginCode
+      tags: [auth]
+      summary: Submit the emailed sign-in code (email_code step)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CodeRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/LoginResult" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/login/mfa:
+    post:
+      operationId: loginMFA
+      tags: [auth]
+      summary: Complete the second step with a code (authenticator app, email, recovery code) or the password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MFARequest" }
+      responses:
+        "200": { $ref: "#/components/responses/LoginResult" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/login/mfa/passkey/options:
+    post:
+      operationId: loginMFAPasskeyOptions
+      tags: [auth]
+      summary: Start the second step with one of the user's passkeys
+      responses:
+        "200": { $ref: "#/components/responses/WebAuthnOptions" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/login/mfa/passkey:
+    post:
+      operationId: loginMFAPasskey
+      tags: [auth]
+      summary: Finish the second step with a passkey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MFAPasskeyRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/LoginResult" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/login/social/create:
+    post:
+      operationId: loginSocialCreate
+      tags: [auth]
+      summary: At the social step, create a new account for the provider identity
+      responses:
+        "200": { $ref: "#/components/responses/LoginResult" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/login/social/existing:
+    post:
+      operationId: loginSocialExisting
+      tags: [auth]
+      summary: At the social step, sign in to an existing account instead (the identity is linked once that succeeds)
+      responses:
+        "200":
+          description: Flow, back at identify
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginFlow" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/registration:
+    post:
+      operationId: register
+      tags: [auth]
+      summary: Create an account (verification email follows)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "202":
+          description: Accepted — check your inbox
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Accepted" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/email-verification:
+    post:
+      operationId: verifyEmail
+      tags: [auth]
+      summary: Confirm an email address with the emailed token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TokenRequest" }
+      responses:
+        "200":
+          description: Verified
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VerifiedEmail" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/email-verification/resend:
+    post:
+      operationId: resendVerification
+      tags: [auth]
+      summary: Send the verification email again
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Accepted" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/password-reset/request:
+    post:
+      operationId: requestPasswordReset
+      tags: [auth]
+      summary: Email a password-reset link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Accepted" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/password-reset:
+    post:
+      operationId: resetPassword
+      tags: [auth]
+      summary: Set a new password with the emailed token
+      description: Signs the account out everywhere.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResetPasswordRequest" }
+      responses:
+        "204": { description: Password changed }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/authorize/{id}:
+    get:
+      operationId: getAuthorizeRequest
+      tags: [oidc]
+      summary: A pending OpenID Connect authorization request (for the login and consent pages)
+      parameters:
+        - $ref: "#/components/parameters/RequestID"
+      responses:
+        "200":
+          description: Pending request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthorizeInfo" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/authorize/{id}/consent:
+    post:
+      operationId: consent
+      tags: [oidc]
+      summary: Grant or deny an application the requested scopes (requires a session)
+      parameters:
+        - $ref: "#/components/parameters/RequestID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConsentRequest" }
+      responses:
+        "200":
+          description: Continue the authorization
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Redirect" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /auth/logout-requests/{id}:
+    get:
+      operationId: getLogoutRequest
+      tags: [oidc]
+      summary: An application-initiated logout awaiting confirmation
+      parameters:
+        - $ref: "#/components/parameters/RequestID"
+      responses:
+        "200":
+          description: Pending logout
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogoutRequestInfo" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: confirmLogout
+      tags: [oidc]
+      summary: Confirm the logout; signs this browser out and returns the application's post-logout URL
+      parameters:
+        - $ref: "#/components/parameters/RequestID"
+      responses:
+        "200":
+          description: Signed out
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Redirect" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/security:
+    get:
+      operationId: getSecurity
+      tags: [account]
+      summary: How the signed-in account is protected
+      responses:
+        "200":
+          description: Overview
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecurityOverview" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/reauth:
+    post:
+      operationId: reauthenticate
+      tags: [account]
+      summary: Confirm identity before a sensitive change (valid for 5 minutes)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReauthRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Reauthenticated" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/reauth/passkey/options:
+    post:
+      operationId: reauthPasskeyOptions
+      tags: [account]
+      summary: Start confirming identity with a passkey
+      responses:
+        "200": { $ref: "#/components/responses/WebAuthnOptions" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/reauth/passkey:
+    post:
+      operationId: reauthPasskey
+      tags: [account]
+      summary: Finish confirming identity with a passkey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CredentialRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Reauthenticated" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/totp:
+    post:
+      operationId: beginTOTP
+      tags: [account]
+      summary: Start setting up an authenticator app (requires recent confirmation)
+      responses:
+        "200":
+          description: Secret to scan or type
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TOTPEnrollment" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: disableTOTP
+      tags: [account]
+      summary: Remove the authenticator app (requires recent confirmation)
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/totp/confirm:
+    post:
+      operationId: confirmTOTP
+      tags: [account]
+      summary: Activate the authenticator app with a code from it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CodeRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/MaybeRecoveryCodes" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/passkeys/options:
+    post:
+      operationId: passkeyRegistrationOptions
+      tags: [account]
+      summary: Start adding a passkey (requires recent confirmation)
+      responses:
+        "200": { $ref: "#/components/responses/WebAuthnOptions" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/passkeys:
+    post:
+      operationId: addPasskey
+      tags: [account]
+      summary: Finish adding a passkey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AddPasskeyRequest" }
+      responses:
+        "200":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyAdded" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/passkeys/{passkeyId}:
+    parameters:
+      - name: passkeyId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      operationId: renamePasskey
+      tags: [account]
+      summary: Rename a passkey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RenamePasskeyRequest" }
+      responses:
+        "204": { description: Renamed }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deletePasskey
+      tags: [account]
+      summary: Remove a passkey (requires recent confirmation)
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/email-mfa:
+    put:
+      operationId: setEmailMFA
+      tags: [account]
+      summary: Turn two-step verification by email on or off (requires recent confirmation)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EnabledRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/MaybeRecoveryCodes" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/recovery-codes:
+    post:
+      operationId: regenerateRecoveryCodes
+      tags: [account]
+      summary: Replace all recovery codes (requires recent confirmation)
+      responses:
+        "200":
+          description: New codes, shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecoveryCodes" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/identities/{provider}:
+    post:
+      operationId: connectIdentity
+      tags: [account]
+      summary: Start connecting a provider (requires recent confirmation); returns the provider's sign-in URL
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/SocialProvider" }
+      responses:
+        "200":
+          description: Navigate here
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Redirect" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/identities/id/{identityId}:
+    delete:
+      operationId: disconnectIdentity
+      tags: [account]
+      summary: Disconnect a provider (requires recent confirmation; not the only way to sign in)
+      parameters:
+        - name: identityId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204": { description: Disconnected }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /account/trusted-devices:
+    delete:
+      operationId: forgetTrustedDevices
+      tags: [account]
+      summary: Ask for the second step again on every remembered browser
+      responses:
+        "204": { description: Forgotten }
+        default: { $ref: "#/components/responses/Problem" }
+
+components:
+  parameters:
+    RequestID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, maxLength: 128 }
+  responses:
+    LoginResult:
+      description: Signed in (session cookie set), or the next step of the flow
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/LoginResult" }
+    WebAuthnOptions:
+      description: Options for navigator.credentials (JSON form, WebAuthn Level 3)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/WebAuthnOptions" }
+    Reauthenticated:
+      description: Identity confirmed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Reauthenticated" }
+    MaybeRecoveryCodes:
+      description: Done. Contains recovery codes (shown once) if this was the first second factor.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/MaybeRecoveryCodes" }
+    Problem:
+      description: Error
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Meta:
+      type: object
+      additionalProperties: false
+      required: [product_name, version, default_locale, locales, features, password_policy]
+      properties:
+        product_name: { type: string, example: Central Auth }
+        version: { type: string, example: v0.2.0 }
+        default_locale: { $ref: "#/components/schemas/Locale" }
+        locales:
+          type: array
+          items: { $ref: "#/components/schemas/Locale" }
+        features: { $ref: "#/components/schemas/Features" }
+        password_policy: { $ref: "#/components/schemas/PasswordPolicy" }
+    Locale:
+      type: string
+      enum: [ja, en]
+    Features:
+      type: object
+      additionalProperties: false
+      required: [registration, passkeys, social_providers]
+      properties:
+        registration: { type: boolean, description: Self-service sign-up is open. }
+        passkeys: { type: boolean, description: Passkey sign-in is available. }
+        social_providers:
+          type: array
+          items: { $ref: "#/components/schemas/SocialProvider" }
+    SocialProvider:
+      type: string
+      enum: [google, microsoft, line]
+    PasswordPolicy:
+      type: object
+      additionalProperties: false
+      required: [min_length, max_length, breach_check]
+      properties:
+        min_length: { type: integer }
+        max_length: { type: integer }
+        breach_check: { type: boolean, description: New passwords are checked against known breaches. }
+
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, email_verified, name, locale, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email, description: Absent for accounts without an email address (for example LINE). }
+        email_verified: { type: boolean }
+        name: { type: string }
+        locale: { $ref: "#/components/schemas/Locale" }
+        created_at: { type: string, format: date-time }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [id, created_at, auth_time, idle_expires_at, expires_at, amr]
+      properties:
+        id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        auth_time: { type: string, format: date-time }
+        idle_expires_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        amr:
+          type: array
+          description: Authentication methods used (RFC 8176), e.g. "pwd".
+          items: { type: string }
+    SessionInfo:
+      type: object
+      additionalProperties: false
+      required: [user, session]
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+        session: { $ref: "#/components/schemas/Session" }
+
+    LoginFlow:
+      type: object
+      additionalProperties: false
+      required: [step, return_to, expires_at]
+      properties:
+        step:
+          type: string
+          enum: [identify, password, email_code, mfa, social, done]
+        email: { type: string }
+        return_to: { type: string }
+        expires_at: { type: string, format: date-time }
+        methods:
+          type: array
+          description: At the mfa step, the ways the user can complete it, in order of preference.
+          items: { $ref: "#/components/schemas/MFAMethod" }
+        code_sent_at:
+          type: string
+          format: date-time
+          description: When a code was last emailed for this flow.
+        step_up:
+          type: boolean
+          description: An application requires a second step for an existing session.
+        link: { $ref: "#/components/schemas/PendingLink" }
+    PendingLink:
+      type: object
+      additionalProperties: false
+      required: [provider, name, verified_email]
+      description: A provider identity that will be connected to the account this flow signs in to.
+      properties:
+        provider: { $ref: "#/components/schemas/SocialProvider" }
+        name: { type: string, description: The name the provider gave. }
+        email: { type: string }
+        verified_email:
+          type: boolean
+          description: The provider verified the email and an account with it exists; sign in to it to connect.
+    MFAMethod:
+      type: string
+      enum: [passkey, totp, email, recovery, password]
+    IdentifyRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, maxLength: 254 }
+        return_to: { type: string, maxLength: 2048, description: Same-origin path to continue to after sign-in. }
+        continue_link: { type: boolean, description: Continue the flow's pending provider link (the page is showing it). }
+    PasswordRequest:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string, maxLength: 512 }
+    LoginResult:
+      type: object
+      additionalProperties: false
+      required: [done]
+      properties:
+        done: { type: boolean, description: "true: signed in, go to redirect_to. false: continue with flow." }
+        redirect_to: { type: string }
+        flow: { $ref: "#/components/schemas/LoginFlow" }
+    PasskeyLoginStart:
+      type: object
+      properties:
+        return_to: { type: string, maxLength: 2048 }
+        continue_link: { type: boolean }
+    WebAuthnOptions:
+      type: object
+      required: [public_key]
+      properties:
+        public_key:
+          type: object
+          additionalProperties: true
+    CredentialRequest:
+      type: object
+      required: [credential]
+      properties:
+        credential:
+          type: object
+          additionalProperties: true
+          description: The PublicKeyCredential, JSON-encoded (toJSON()).
+    CodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, maxLength: 32 }
+    MFARequest:
+      type: object
+      required: [method]
+      properties:
+        method:
+          type: string
+          enum: [totp, email, recovery, password]
+        code: { type: string, maxLength: 32 }
+        password: { type: string, maxLength: 512 }
+        remember_device: { type: boolean, description: Skip this step on this browser for 30 days. }
+    MFAPasskeyRequest:
+      type: object
+      required: [credential]
+      properties:
+        credential:
+          type: object
+          additionalProperties: true
+        remember_device: { type: boolean }
+
+    SecurityOverview:
+      type: object
+      additionalProperties: false
+      required: [mfa_enabled, has_password, totp, passkeys, email_mfa, recovery_codes_remaining, trusted_devices, identities, providers]
+      properties:
+        mfa_enabled: { type: boolean }
+        has_password: { type: boolean }
+        totp: { $ref: "#/components/schemas/TOTPStatus" }
+        passkeys:
+          type: array
+          items: { $ref: "#/components/schemas/Passkey" }
+        email_mfa: { type: boolean }
+        recovery_codes_remaining: { type: integer }
+        trusted_devices: { type: integer }
+        identities:
+          type: array
+          items: { $ref: "#/components/schemas/Identity" }
+        providers:
+          type: array
+          description: Providers that can be connected on this server.
+          items: { $ref: "#/components/schemas/SocialProvider" }
+        reauth_expires_at:
+          type: string
+          format: date-time
+          description: Sensitive changes are allowed without confirming again until this time.
+    Identity:
+      type: object
+      additionalProperties: false
+      required: [id, provider, name, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        provider: { $ref: "#/components/schemas/SocialProvider" }
+        name: { type: string }
+        email: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+    TOTPStatus:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        since: { type: string, format: date-time }
+    Passkey:
+      type: object
+      additionalProperties: false
+      required: [id, name, created_at, synced]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        synced: { type: boolean, description: Backed up by a password manager or platform sync. }
+    ReauthRequest:
+      type: object
+      required: [method]
+      properties:
+        method:
+          type: string
+          enum: [password, totp]
+        password: { type: string, maxLength: 512 }
+        code: { type: string, maxLength: 32 }
+    Reauthenticated:
+      type: object
+      additionalProperties: false
+      required: [expires_at]
+      properties:
+        expires_at: { type: string, format: date-time }
+    TOTPEnrollment:
+      type: object
+      additionalProperties: false
+      required: [secret, uri]
+      properties:
+        secret: { type: string, description: Base32 secret for manual entry. }
+        uri: { type: string, description: otpauth:// URI for the QR code. }
+    MaybeRecoveryCodes:
+      type: object
+      additionalProperties: false
+      properties:
+        recovery_codes:
+          type: array
+          items: { type: string }
+    RecoveryCodes:
+      type: object
+      additionalProperties: false
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          items: { type: string }
+    AddPasskeyRequest:
+      type: object
+      required: [credential]
+      properties:
+        name: { type: string, maxLength: 64 }
+        credential:
+          type: object
+          additionalProperties: true
+    PasskeyAdded:
+      type: object
+      additionalProperties: false
+      required: [passkey]
+      properties:
+        passkey: { $ref: "#/components/schemas/Passkey" }
+        recovery_codes:
+          type: array
+          items: { type: string }
+    RenamePasskeyRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+    EnabledRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+
+    RegisterRequest:
+      type: object
+      required: [email, password, name]
+      properties:
+        email: { type: string, maxLength: 254 }
+        password: { type: string, maxLength: 512 }
+        name: { type: string, maxLength: 100 }
+        locale: { $ref: "#/components/schemas/Locale" }
+    EmailRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, maxLength: 254 }
+    TokenRequest:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, maxLength: 128 }
+    ResetPasswordRequest:
+      type: object
+      required: [token, password]
+      properties:
+        token: { type: string, maxLength: 128 }
+        password: { type: string, maxLength: 512 }
+    Accepted:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [accepted]
+    VerifiedEmail:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { type: string }
+
+    ClientSummary:
+      type: object
+      additionalProperties: false
+      required: [id, name, logo_url, homepage_url]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        logo_url: { type: string }
+        homepage_url: { type: string }
+    AuthorizeInfo:
+      type: object
+      additionalProperties: false
+      required: [client, scopes, login_hint, prompt]
+      properties:
+        client: { $ref: "#/components/schemas/ClientSummary" }
+        scopes:
+          type: array
+          items: { type: string }
+        login_hint: { type: string }
+        prompt:
+          type: array
+          items: { type: string }
+    ConsentRequest:
+      type: object
+      required: [approve]
+      properties:
+        approve: { type: boolean }
+    Redirect:
+      type: object
+      additionalProperties: false
+      required: [redirect_to]
+      properties:
+        redirect_to: { type: string }
+    LogoutRequestInfo:
+      type: object
+      additionalProperties: false
+      properties:
+        client: { $ref: "#/components/schemas/ClientSummary" }
+
+    FieldError:
+      type: object
+      required: [field, code]
+      properties:
+        field: { type: string }
+        code: { type: string }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          description: Stable machine-readable error code.
+        detail: { type: string }
+        request_id: { type: string }
+        retry_after:
+          type: integer
+          description: Seconds until a rate-limited request may be retried.
+        errors:
+          type: array
+          items: { $ref: "#/components/schemas/FieldError" }

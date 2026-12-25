@@ -1,0 +1,4 @@
+@import "tailwindcss";
+@import "@ca/ui/theme.css";
+
+@source "../../../packages/ui/src";

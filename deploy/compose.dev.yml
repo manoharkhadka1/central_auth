@@ -1,0 +1,155 @@
+# Development overrides:  make dev
+#
+#   https://id.localhost       portal   (Vite + HMR, API proxied to authd:8080)
+#   https://idadmin.localhost  console  (Vite + HMR, API proxied to authd:8081)
+#   https://mail.id.localhost  Mailpit  (every email the app sends)
+#   https://idp.id.localhost   mock Google / Microsoft / LINE (test sign-in pages)
+#   127.0.0.1:5434             Postgres (psql / GUI tools)
+#
+# authd hot-reloads with air and migrates on start. The dev containers run as
+# your user (DEV_UID/DEV_GID, exported by the Makefile) so nothing they write
+# into the source tree ends up owned by root.
+
+# Social sign-in against the mock providers (cmd/mockidp). To try a real
+# provider, set its client id/secret and remove its *_ISSUER line.
+x-mock-social: &mock-social
+  AUTH_GOOGLE_CLIENT_ID: dev-google
+  AUTH_GOOGLE_CLIENT_SECRET: dev-google-secret
+  AUTH_GOOGLE_ISSUER: http://mockidp:9000/google
+  AUTH_MICROSOFT_CLIENT_ID: dev-microsoft
+  AUTH_MICROSOFT_CLIENT_SECRET: dev-microsoft-secret
+  AUTH_MICROSOFT_ISSUER: http://mockidp:9000/microsoft/common/v2.0
+  AUTH_LINE_CHANNEL_ID: "1650000000"
+  AUTH_LINE_CHANNEL_SECRET: devlinechannelsecret000000000000
+  AUTH_LINE_ISSUER: http://mockidp:9000/line
+
+x-mockidp-env: &mockidp-env
+  MOCKIDP_BASE: http://mockidp:9000
+  MOCKIDP_BROWSER_BASE: https://idp.${PUBLIC_HOST:-id.localhost}
+  MOCKIDP_GOOGLE_CLIENT_ID: dev-google
+  MOCKIDP_GOOGLE_CLIENT_SECRET: dev-google-secret
+  MOCKIDP_MICROSOFT_CLIENT_ID: dev-microsoft
+  MOCKIDP_MICROSOFT_CLIENT_SECRET: dev-microsoft-secret
+  MOCKIDP_LINE_CLIENT_ID: "1650000000"
+  MOCKIDP_LINE_CLIENT_SECRET: devlinechannelsecret000000000000
+
+# Only the keys that differ from compose.yml (Compose merges environment maps).
+x-app-env-dev: &app-env-dev
+  AUTH_ENV: development
+  # Requests arrive via Caddy -> Vite proxy, all on private Docker networks.
+  AUTH_TRUSTED_PROXIES: 127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+  AUTH_LOG_LEVEL: debug
+  AUTH_LOG_FORMAT: text
+  AUTH_MIGRATE_ON_START: "true"
+  # Every email lands in Mailpit (https://mail.id.localhost).
+  AUTH_MAIL_DRIVER: smtp
+  AUTH_SMTP_HOST: mailpit
+  AUTH_SMTP_PORT: "1025"
+  AUTH_SMTP_TLS: none
+  AUTH_MAIL_FROM_NAME: Central Auth (dev)
+  # Generous limits so repeated e2e runs from one machine do not trip them.
+  AUTH_RATE_LIMIT_MULTIPLIER: "20"
+  <<: *mock-social
+
+x-dev-go: &dev-go
+  image: centralauth:dev
+  build:
+    context: ..
+    dockerfile: deploy/docker/Dockerfile
+    target: dev
+  user: "${DEV_UID:-1000}:${DEV_GID:-1000}"
+  read_only: false
+  volumes:
+    - ../backend:/src/backend
+    - gocache:/go-cache
+
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${DEV_PG_PORT:-5434}:5432"
+    networks: [backend, dev]
+
+  # Migrations run inside `authd serve` in development.
+  migrate:
+    profiles: [manual]
+
+  authd:
+    <<: *dev-go
+    # !reset must sit on the service itself; YAML merge keys drop the tag.
+    depends_on: !reset
+      postgres: { condition: service_healthy }
+    command: ["air", "-c", ".air.toml"]
+    environment: *app-env-dev
+    labels: !reset {}
+    networks: [backend, dev]
+
+  worker:
+    <<: *dev-go
+    # !reset must sit on the service itself; YAML merge keys drop the tag.
+    depends_on: !reset
+      postgres: { condition: service_healthy }
+    command: ["sh", "-c", "mkdir -p \"$$GOTMPDIR\" && exec go run ./cmd/authd worker"]
+    environment: *app-env-dev
+    networks: [backend, dev]
+
+  web:
+    image: node:26-slim
+    user: "${DEV_UID:-1000}:${DEV_GID:-1000}"
+    working_dir: /src/frontend
+    environment:
+      HOME: /tmp
+      VITE_HMR_CLIENT_PORT: "443"
+      VITE_PUBLIC_HOST: ${PUBLIC_HOST:-id.localhost}
+      VITE_ADMIN_HOST: ${ADMIN_HOST:-idadmin.localhost}
+    # Same glibc/x64 platform as the host, so the host's node_modules is reused
+    # as-is; it is installed only if missing.
+    command:
+      - sh
+      - -c
+      - |
+        [ -x node_modules/.bin/vite ] || npm ci --no-audit --no-fund
+        VITE_API_TARGET=http://authd:8080 npm run dev:portal &
+        VITE_API_TARGET=http://authd:8081 npm run dev:console &
+        wait
+    volumes:
+      - ../frontend:/src/frontend
+    depends_on: [authd]
+    restart: unless-stopped
+    networks: [dev, caddy]
+    labels:
+      caddy_0: ${PUBLIC_HOST:-id.localhost}
+      caddy_0.reverse_proxy: "{{upstreams 5173}}"
+      caddy_0.tls: internal
+      caddy_1: ${ADMIN_HOST:-idadmin.localhost}
+      caddy_1.reverse_proxy: "{{upstreams 5174}}"
+      caddy_1.tls: internal
+
+  mockidp:
+    <<: *dev-go
+    command: ["sh", "-c", "mkdir -p \"$$GOTMPDIR\" && exec go run ./cmd/mockidp"]
+    environment: *mockidp-env
+    restart: unless-stopped
+    networks: [dev, caddy]
+    labels:
+      caddy: idp.${PUBLIC_HOST:-id.localhost}
+      caddy.reverse_proxy: "{{upstreams 9000}}"
+      caddy.tls: internal
+
+  mailpit:
+    image: axllent/mailpit:v1.35
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    restart: unless-stopped
+    networks: [dev, caddy]
+    labels:
+      caddy: mail.${PUBLIC_HOST:-id.localhost}
+      caddy.reverse_proxy: "{{upstreams 8025}}"
+      caddy.tls: internal
+
+volumes:
+  gocache:
+
+networks:
+  # Not internal: dev containers need the module proxy and npm registry.
+  dev:

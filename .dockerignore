@@ -1,0 +1,16 @@
+# Keep the build context small and secret-free.
+.git
+.github
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/coverage
+backend/tmp
+backend/bin
+deploy/secrets
+deploy/backups
+deploy/.env
+**/.env
+**/.env.*
+docs
+*.md
